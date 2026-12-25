@@ -17,15 +17,40 @@ import (
 const messageCheckBatchSize = 50
 
 // Check every message before allowing any mutation, including across batch boundaries.
+// Each subrequest counts toward Gmail's per-user rate limit, so back off and use
+// smaller, paced batches after a 429.
 func (h *MsgHelper) checkMessagesBatched(ids []string) error {
-	for start := 0; start < len(ids); start += messageCheckBatchSize {
-		end := start + messageCheckBatchSize
+	batchSize := messageCheckBatchSize
+	throttled := false
+	singleAttempts := 0
+	for start := 0; start < len(ids); {
+		if throttled {
+			rateLimitSleep(rateLimitRetryDelay)
+		}
+		end := start + batchSize
 		if end > len(ids) {
 			end = len(ids)
 		}
-		if err := h.checkMessageBatch(ids[start:end]); err != nil {
+		batchLen := end - start
+		err := h.checkMessageBatch(ids[start:end])
+		if err == nil {
+			start = end
+			singleAttempts = 0
+			continue
+		}
+		if !isRateLimitError(err) {
 			return err
 		}
+		if batchLen > 1 {
+			batchSize = batchLen / 2
+			throttled = true
+			continue
+		}
+		singleAttempts++
+		if singleAttempts >= maxRateLimitAttempts {
+			return err
+		}
+		throttled = true
 	}
 	return nil
 }

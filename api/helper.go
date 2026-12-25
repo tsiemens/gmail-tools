@@ -586,7 +586,9 @@ func (h *MsgHelper) BatchModifyByIdIter(
 		}
 
 		modReq.Ids = ids
-		err = h.srv.Users.Messages.BatchModify(h.User, modReq).Do()
+		err = retryRateLimited(func() error {
+			return h.srv.Users.Messages.BatchModify(h.User, modReq).Do()
+		})
 		if err != nil {
 			return err
 		}
